@@ -8,6 +8,7 @@ npm run typecheck
 npm run lint
 npm test
 npm run build
+npm audit --audit-level=high
 ```
 
 For public bugs or feature requests, use the issue forms. Include a minimal JSX

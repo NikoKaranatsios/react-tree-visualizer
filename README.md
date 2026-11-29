@@ -21,7 +21,8 @@ and serve the generated `dist/` directory with a static web server.
 The demo in [src/App.tsx](src/App.tsx) shows how to use [TreeVisualizer](src/TreeVisualizer.tsx).
 Pass an element to inspect its declared children through HTML wrappers and
 fragments. A component type is also accepted and shows its name, default props
-and any children declared in its default props.
+and any children declared in its default props. `memo` and `forwardRef` wrappers
+use the generic `Component` label unless the wrapper has a `displayName`.
 
 ```tsx
 <TreeVisualizer
@@ -39,6 +40,8 @@ component tree, including children produced by component rendering.
   cap of 100 levels below the root. Fractional values round down. Negative
   values, `NaN`, and `-Infinity` show only the root. Child arrays and iterables
   do not count as levels. The walk is capped at 100,000 child iteration steps.
+  For single-use iterators such as generators, the visualizer replays the
+  values it has read. Supply a fresh iterator to change those children.
 - Props are shown by default, with bounded previews for large or nested values.
   Use `showProps={false}` to hide sensitive values from the display.
 - Tab to a node and press Enter or Space to select it. The selected label uses

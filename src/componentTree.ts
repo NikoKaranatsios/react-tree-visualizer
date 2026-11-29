@@ -45,10 +45,15 @@ function childPath(parent: string, index: number, key: React.Key | null): string
 }
 
 type ChildCollection = Iterable<React.ReactNode>;
+type DeclaredProps = Record<string, unknown> & { children?: React.ReactNode };
+
+// Reuse steps when a collection returns the same iterator on a later render.
+const childSnapshots = new WeakMap<Iterator<React.ReactNode>, IteratorResult<React.ReactNode>[]>();
 
 interface ChildFrame {
   collection: ChildCollection;
   iterator: Iterator<React.ReactNode>;
+  snapshot?: IteratorResult<React.ReactNode>[];
   path: string;
   index: number;
 }
@@ -66,7 +71,6 @@ export function createComponentTree(
   const limit = maxDepth === Infinity
     ? MAX_TREE_DEPTH
     : Math.min(MAX_TREE_DEPTH, Number.isFinite(maxDepth) ? Math.max(0, Math.floor(maxDepth)) : 0);
-  const root = React.isValidElement(component) ? component : React.createElement(component);
   let remainingChildSteps = MAX_CHILD_STEPS;
 
   function* declaredChildren(value: React.ReactNode, path: string) {
@@ -75,10 +79,13 @@ export function createComponentTree(
 
     function openCollection(collection: React.ReactNode, collectionPath: string) {
       if (!isChildCollection(collection) || active.has(collection)) return;
-      const iterator = Array.isArray(collection)
+      const isArray = Array.isArray(collection);
+      const iterator = isArray
         ? Array.prototype.values.call(collection)
         : collection[Symbol.iterator]();
-      stack.push({ collection, iterator, path: collectionPath, index: 0 });
+      const snapshot = isArray ? undefined : childSnapshots.get(iterator) ?? [];
+      if (snapshot) childSnapshots.set(iterator, snapshot);
+      stack.push({ collection, iterator, snapshot, path: collectionPath, index: 0 });
       active.add(collection);
     }
 
@@ -87,7 +94,12 @@ export function createComponentTree(
     while (stack.length > 0 && remainingChildSteps > 0) {
       const frame = stack[stack.length - 1];
       remainingChildSteps -= 1;
-      const step = frame.iterator.next();
+      const cached = frame.snapshot?.[frame.index];
+      let step = cached ?? frame.iterator.next();
+      if (!cached && frame.snapshot) {
+        step = step.done ? { done: true, value: undefined } : { done: false, value: step.value };
+        frame.snapshot.push(step);
+      }
       if (step.done) {
         active.delete(frame.collection);
         stack.pop();
@@ -95,7 +107,7 @@ export function createComponentTree(
       }
       const child = step.value;
       const index = frame.index++;
-      if (React.isValidElement(child)) {
+      if (React.isValidElement<DeclaredProps>(child)) {
         yield { element: child, path: childPath(frame.path, index, child.key) };
       } else {
         openCollection(child, childPath(frame.path, index, null));
@@ -103,19 +115,27 @@ export function createComponentTree(
     }
   }
 
-  function visit(element: React.ReactElement, depth: number, path: string): ComponentNode {
-    const id = `${path}/t${typeId(element.type)}`;
-    const props = element.props as Record<string, unknown> & { children?: React.ReactNode };
+  function visit(type: ElementType, props: DeclaredProps, depth: number, path: string): ComponentNode {
+    const id = `${path}/t${typeId(type)}`;
     const children: ComponentNode[] = [];
     if (depth < limit && remainingChildSteps > 0) {
       for (const child of declaredChildren(props.children, id)) {
-        children.push(visit(child.element, depth + 1, child.path));
+        children.push(visit(child.element.type, child.element.props, depth + 1, child.path));
       }
     }
     const { children: _children, ...ownProps } = props;
-    return { id, label: displayName(element.type), props: ownProps, children };
+    return { id, label: displayName(type), props: ownProps, children };
   }
-  return visit(root, 0, childPath("root", 0, root.key));
+
+  if (React.isValidElement(component)) {
+    return visit(component.type, component.props as DeclaredProps, 0, childPath("root", 0, component.key));
+  }
+  const props: DeclaredProps = {};
+  const defaults = component.defaultProps;
+  for (const key in defaults) {
+    if (props[key] === undefined) props[key] = defaults[key];
+  }
+  return visit(component, props, 0, childPath("root", 0, null));
 }
 
 export function formatProps(props: Record<string, unknown>): string {

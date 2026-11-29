@@ -85,6 +85,25 @@ test('selection persists across state updates and keyboard-accessible buttons ar
   assert.equal(buttons[1].props.style.color, '#FF5722');
 });
 
+test('a generator-backed child stays selected after clicking and changing depth', () => {
+  function* children() {
+    yield <span key="child"><strong /></span>;
+  }
+  const input = React.createElement('section', { children: children() });
+  const view = TestRenderer.create(<TreeVisualizer component={input} maxDepth={1} showProps={false} />);
+  const child = view.root.findAllByType('button')[1];
+  assert.deepEqual(child.children, ['span']);
+
+  act(() => child.props.onClick());
+  assert.equal(view.root.findAllByType('button')[1]?.props['aria-pressed'], true);
+
+  act(() => view.update(<TreeVisualizer component={input} maxDepth={2} showProps={false} />));
+  const buttons = view.root.findAllByType('button');
+  assert.deepEqual(buttons.map((button) => button.children), [['section'], ['span'], ['strong']]);
+  assert.equal(buttons[1].props['aria-pressed'], true);
+  assert.equal(buttons[1].props.style.color, '#FF5722');
+});
+
 test('selection follows a keyed child when the declared children reorder', () => {
   function children(keys: string[]) {
     return <section>{[
@@ -146,6 +165,22 @@ test('hidden props are neither formatted, rendered nor logged', (context) => {
   assert.equal(accessed, false);
   assert.equal(log.mock.callCount(), 0);
   assert.equal(warn.mock.callCount(), 0);
+  assert.equal(error.mock.callCount(), 0);
+});
+
+test('inspecting a component type never calls its propTypes validators', (context) => {
+  const error = context.mock.method(console, 'error', () => {});
+  const validator = context.mock.fn((props: { title: string }) => new Error(props.title));
+
+  class Parent extends React.Component<{ title?: string; children?: React.ReactNode }> {
+    static defaultProps = { title: 'hidden-default-value', children: <span /> };
+    static propTypes = { title: validator };
+    render() { throw new Error('Components must not be executed'); }
+  }
+
+  const view = TestRenderer.create(<TreeVisualizer component={Parent} showProps={false} />);
+  assert.deepEqual(view.root.findAllByType('button').map((button) => button.children), [['Parent'], ['span']]);
+  assert.equal(validator.mock.callCount(), 0);
   assert.equal(error.mock.callCount(), 0);
 });
 

@@ -58,7 +58,10 @@ representative at an online or offline event.
 
 ## Enforcement
 
-To report privately, contact the maintainer @NikoKaranatsios via GitHub (for example, open an issue asking for a private contact channel without including any details). Do not post details of the incident publicly.
+Use the [Request a private contact channel](https://github.com/NikoKaranatsios/react-tree-visualizer/issues/new?template=private_contact.yml)
+form to reach the maintainer @NikoKaranatsios. The request is public. Keep the
+preset title and share incident details only after the maintainer provides a
+private channel.
 
 All complaints will be reviewed and investigated promptly and fairly.
 
