@@ -16,7 +16,6 @@ export const TreeVisualizer: React.FC<Props> = ({
 }) => {
   const [selectedId, setSelectedId] = useState<string>();
   const componentTree = createComponentTree(component, maxDepth);
-  if (!componentTree) return null;
 
   const renderTree = (node: ComponentNode): JSX.Element => (
     <div key={node.id} style={{ marginLeft: 20 }}>

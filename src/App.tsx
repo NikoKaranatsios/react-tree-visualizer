@@ -11,22 +11,20 @@ const MyChildComponent = ({ text }: { text: string }) => {
   );
 };
 
-const MyComponent = () => {
-  return (
-    <div>
-      <h1>My Component</h1>
-      <p>Some text</p>
-      <MyChildComponent text={"this is the child component"} />
-    </div>
-  );
-};
+const MyComponent = ({ children }: React.PropsWithChildren) => <div>{children}</div>;
 
 function App() {
   return (
     <React.StrictMode>
       <div className="App">
         <TreeVisualizer
-          component={<div><h1>My Component</h1><MyChildComponent text="Example child" /></div>}
+          component={(
+            <MyComponent>
+              <section>
+                <MyChildComponent text="Example child" />
+              </section>
+            </MyComponent>
+          )}
           maxDepth={2}
           showProps={true}
           highlightColor={"#FF5722"}
