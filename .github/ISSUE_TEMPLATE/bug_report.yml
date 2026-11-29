@@ -1,0 +1,21 @@
+name: Bug report
+description: Report an issue with the demo or visualizer.
+body:
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include a minimal JSX example when possible. Remove credentials and personal data before posting.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the commit, Node.js and npm versions, and browser when relevant.
