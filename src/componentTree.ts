@@ -44,23 +44,16 @@ function childPath(parent: string, index: number, key: React.Key | null): string
   return `${parent}/k${text.length}:${text}`;
 }
 
-type ChildCollection = Iterable<React.ReactNode>;
 type DeclaredProps = Record<string, unknown> & { children?: React.ReactNode };
 
-// Reuse steps when a collection returns the same iterator on a later render.
-const childSnapshots = new WeakMap<Iterator<React.ReactNode>, IteratorResult<React.ReactNode>[]>();
-
 interface ChildFrame {
-  collection: ChildCollection;
-  iterator: Iterator<React.ReactNode>;
-  snapshot?: IteratorResult<React.ReactNode>[];
+  array: React.ReactNode[];
   path: string;
   index: number;
 }
 
-function isChildCollection(value: React.ReactNode): value is ChildCollection {
-  return Array.isArray(value) || (typeof value === "object" && value !== null
-    && Symbol.iterator in value && typeof value[Symbol.iterator] === "function");
+function isIterableChild(value: React.ReactNode): boolean {
+  return typeof value === "object" && value !== null && Symbol.iterator in value;
 }
 
 /** Inspect declared JSX without executing components, hooks or React internals. */
@@ -73,56 +66,49 @@ export function createComponentTree(
     : Math.min(MAX_TREE_DEPTH, Number.isFinite(maxDepth) ? Math.max(0, Math.floor(maxDepth)) : 0);
   let remainingChildSteps = MAX_CHILD_STEPS;
 
-  function* declaredChildren(value: React.ReactNode, path: string) {
-    const stack: ChildFrame[] = [];
-    const active = new Set<ChildCollection>();
-
-    function openCollection(collection: React.ReactNode, collectionPath: string) {
-      if (!isChildCollection(collection) || active.has(collection)) return;
-      const isArray = Array.isArray(collection);
-      const iterator = isArray
-        ? Array.prototype.values.call(collection)
-        : collection[Symbol.iterator]();
-      const snapshot = isArray ? undefined : childSnapshots.get(iterator) ?? [];
-      if (snapshot) childSnapshots.set(iterator, snapshot);
-      stack.push({ collection, iterator, snapshot, path: collectionPath, index: 0 });
-      active.add(collection);
+  function visitChildren(value: React.ReactNode, depth: number, path: string): ComponentNode[] {
+    if (!Array.isArray(value) && !React.isValidElement(value) && !isIterableChild(value)) {
+      return [];
     }
 
-    // A singleton and the same element in a one-item collection share a key path.
-    openCollection(React.isValidElement(value) ? [value] : value, path);
+    // A singleton and the same child in a one-item array share a path.
+    const array = Array.isArray(value) ? value : [value];
+    const stack: ChildFrame[] = [{ array, path, index: 0 }];
+    const active = new Set([array]);
+    const children: ComponentNode[] = [];
     while (stack.length > 0 && remainingChildSteps > 0) {
       const frame = stack[stack.length - 1];
       remainingChildSteps -= 1;
-      const cached = frame.snapshot?.[frame.index];
-      let step = cached ?? frame.iterator.next();
-      if (!cached && frame.snapshot) {
-        step = step.done ? { done: true, value: undefined } : { done: false, value: step.value };
-        frame.snapshot.push(step);
-      }
-      if (step.done) {
-        active.delete(frame.collection);
+      if (frame.index >= frame.array.length) {
+        active.delete(frame.array);
         stack.pop();
         continue;
       }
-      const child = step.value;
       const index = frame.index++;
+      const child = frame.array[index];
       if (React.isValidElement<DeclaredProps>(child)) {
-        yield { element: child, path: childPath(frame.path, index, child.key) };
-      } else {
-        openCollection(child, childPath(frame.path, index, null));
+        children.push(visit(child.type, child.props, depth, childPath(frame.path, index, child.key)));
+      } else if (Array.isArray(child)) {
+        if (active.has(child)) continue;
+        stack.push({ array: child, path: childPath(frame.path, index, null), index: 0 });
+        active.add(child);
+      } else if (isIterableChild(child)) {
+        children.push({
+          id: `${childPath(frame.path, index, null)}/iterable`,
+          label: "Iterable children (not inspected)",
+          props: {},
+          children: [],
+        });
       }
     }
+    return children;
   }
 
   function visit(type: ElementType, props: DeclaredProps, depth: number, path: string): ComponentNode {
     const id = `${path}/t${typeId(type)}`;
-    const children: ComponentNode[] = [];
-    if (depth < limit && remainingChildSteps > 0) {
-      for (const child of declaredChildren(props.children, id)) {
-        children.push(visit(child.element.type, child.element.props, depth + 1, child.path));
-      }
-    }
+    const children = depth < limit && remainingChildSteps > 0
+      ? visitChildren(props.children, depth + 1, id)
+      : [];
     const { children: _children, ...ownProps } = props;
     return { id, label: displayName(type), props: ownProps, children };
   }

@@ -55,23 +55,29 @@ test('deep child arrays do not count against the JSX depth limit', () => {
   assert.deepEqual(tree.children[0].children, []);
 });
 
-test('child collections skip cycles and stop at the traversal limit', () => {
-  const shared = [<span key="shared" />];
+test('child arrays skip cycles and stop at the traversal limit', () => {
+  const shared = React.Children.toArray(<span key="shared" />);
   const cyclic: React.ReactNode[] = [shared];
-  cyclic.push(cyclic, new Set(shared));
+  cyclic.push(cyclic, shared);
   const tree = createComponentTree(React.createElement('section', { children: cyclic }));
   assert.deepEqual(tree.children.map((child) => child.label), ['span', 'span']);
   assert.notEqual(tree.children[0].id, tree.children[1].id);
 
-  const longIterable = {
-    *[Symbol.iterator]() {
-      yield <span />;
-      for (let index = 0; index < 100_000; index += 1) yield null;
-      yield <div />;
-    },
-  };
-  const bounded = createComponentTree(React.createElement('section', { children: longIterable }));
+  const longArray: React.ReactNode[] = Array(100_002).fill(null);
+  longArray[0] = <span />;
+  longArray[longArray.length - 1] = <div />;
+  const bounded = createComponentTree(React.createElement('section', { children: longArray }));
   assert.deepEqual(bounded.children.map((child) => child.label), ['span']);
+});
+
+test('a non-array iterable is a leaf without requesting its iterator', (context) => {
+  const getIterator = context.mock.fn(() => [<span />].values());
+  const input = React.createElement('section', { children: { [Symbol.iterator]: getIterator } });
+  const tree = createComponentTree(input);
+
+  assert.deepEqual(tree.children.map((child) => child.label), ['Iterable children (not inspected)']);
+  assert.deepEqual(tree.children[0].children, []);
+  assert.equal(getIterator.mock.callCount(), 0);
 });
 
 test('selection persists across state updates and keyboard-accessible buttons are used', () => {
@@ -85,23 +91,35 @@ test('selection persists across state updates and keyboard-accessible buttons ar
   assert.equal(buttons[1].props.style.color, '#FF5722');
 });
 
-test('a generator-backed child stays selected after clicking and changing depth', () => {
+test('a generator leaf stays selected across rerenders without consuming the generator', () => {
+  let starts = 0;
   function* children() {
+    starts += 1;
     yield <span key="child"><strong /></span>;
   }
-  const input = React.createElement('section', { children: children() });
-  const view = TestRenderer.create(<TreeVisualizer component={input} maxDepth={1} showProps={false} />);
-  const child = view.root.findAllByType('button')[1];
-  assert.deepEqual(child.children, ['span']);
+  function section(generator: ReturnType<typeof children>) {
+    return React.createElement('section', { children: [generator, <footer key="footer" />] });
+  }
 
-  act(() => child.props.onClick());
+  const input = section(children());
+  const view = TestRenderer.create(<TreeVisualizer component={input} maxDepth={1} showProps={false} />);
+  const leaf = view.root.findAllByType('button')[1];
+  assert.deepEqual(leaf.children, ['Iterable children (not inspected)']);
+
+  act(() => leaf.props.onClick());
   assert.equal(view.root.findAllByType('button')[1]?.props['aria-pressed'], true);
 
   act(() => view.update(<TreeVisualizer component={input} maxDepth={2} showProps={false} />));
+  assert.equal(view.root.findAllByType('button')[1]?.props['aria-pressed'], true);
+
+  act(() => view.update(<TreeVisualizer component={section(children())} maxDepth={2} showProps={false} />));
   const buttons = view.root.findAllByType('button');
-  assert.deepEqual(buttons.map((button) => button.children), [['section'], ['span'], ['strong']]);
+  assert.deepEqual(buttons.map((button) => button.children), [
+    ['section'], ['Iterable children (not inspected)'], ['footer'],
+  ]);
   assert.equal(buttons[1].props['aria-pressed'], true);
   assert.equal(buttons[1].props.style.color, '#FF5722');
+  assert.equal(starts, 0);
 });
 
 test('selection follows a keyed child when the declared children reorder', () => {
