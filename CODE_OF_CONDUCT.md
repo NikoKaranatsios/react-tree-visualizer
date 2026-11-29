@@ -58,10 +58,8 @@ representative at an online or offline event.
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported privately to the repository owner using **Report a vulnerability**
-under **Security** → **Advisories**, as described in the [security policy](SECURITY.md).
-If the form is unavailable, contact the repository owner privately.
+To report privately, contact the maintainer @NikoKaranatsios via GitHub (for example, open an issue asking for a private contact channel without including any details). Do not post details of the incident publicly.
+
 All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the

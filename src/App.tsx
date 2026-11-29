@@ -1,5 +1,4 @@
 import React from "react";
-import ReactDOM from "react-dom/client";
 import TreeVisualizer from "./TreeVisualizer";
 
 const MyChildComponent = ({ text }: { text: string }) => {
@@ -10,10 +9,12 @@ const MyChildComponent = ({ text }: { text: string }) => {
     </div>
   );
 };
+MyChildComponent.displayName = "MyChildComponent";
 
 const MyComponent = ({ children }: React.PropsWithChildren) => <div>{children}</div>;
+MyComponent.displayName = "MyComponent";
 
-function App() {
+export default function App() {
   return (
     <React.StrictMode>
       <div className="App">
@@ -33,7 +34,3 @@ function App() {
     </React.StrictMode>
   );
 }
-
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <App />
-);

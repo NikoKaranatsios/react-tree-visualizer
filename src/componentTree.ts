@@ -8,17 +8,54 @@ export interface ComponentNode {
 }
 
 const MAX_TREE_DEPTH = 100;
+const MAX_CHILD_STEPS = 100_000;
 const MAX_PROP_DEPTH = 5;
 const MAX_PROP_ENTRIES = 50;
 const MAX_PROP_STRING = 160;
 const MAX_PROP_OUTPUT = 4096;
 const BIGINT_LIMIT = 10n ** BigInt(MAX_PROP_STRING);
 
-function displayName(type: React.ReactElement["type"] | symbol): string {
+type ElementType = React.ReactElement["type"] | symbol;
+const primitiveTypeIds = new Map<string | symbol, number>();
+const referenceTypeIds = new WeakMap<object, number>();
+let nextTypeId = 0;
+
+function typeId(type: ElementType): number {
+  if (typeof type === "string" || typeof type === "symbol") {
+    const id = primitiveTypeIds.get(type) ?? nextTypeId++;
+    primitiveTypeIds.set(type, id);
+    return id;
+  }
+  const id = referenceTypeIds.get(type) ?? nextTypeId++;
+  referenceTypeIds.set(type, id);
+  return id;
+}
+
+function displayName(type: ElementType): string {
   if (typeof type === "string") return type;
   if (type === React.Fragment) return "Fragment";
   if (typeof type === "function") return (type as { displayName?: string }).displayName || type.name || "Anonymous";
   return (type as { displayName?: string }).displayName || "Component";
+}
+
+function childPath(parent: string, index: number, key: React.Key | null): string {
+  if (key === null) return `${parent}/${index}`;
+  const text = String(key);
+  return `${parent}/k${text.length}:${text}`;
+}
+
+type ChildCollection = Iterable<React.ReactNode>;
+
+interface ChildFrame {
+  collection: ChildCollection;
+  iterator: Iterator<React.ReactNode>;
+  path: string;
+  index: number;
+}
+
+function isChildCollection(value: React.ReactNode): value is ChildCollection {
+  return Array.isArray(value) || (typeof value === "object" && value !== null
+    && Symbol.iterator in value && typeof value[Symbol.iterator] === "function");
 }
 
 /** Inspect declared JSX without executing components, hooks or React internals. */
@@ -30,21 +67,55 @@ export function createComponentTree(
     ? MAX_TREE_DEPTH
     : Math.min(MAX_TREE_DEPTH, Number.isFinite(maxDepth) ? Math.max(0, Math.floor(maxDepth)) : 0);
   const root = React.isValidElement(component) ? component : React.createElement(component);
-  function visit(element: React.ReactElement, depth: number, id: string): ComponentNode {
+  let remainingChildSteps = MAX_CHILD_STEPS;
+
+  function* declaredChildren(value: React.ReactNode, path: string) {
+    const stack: ChildFrame[] = [];
+    const active = new Set<ChildCollection>();
+
+    function openCollection(collection: React.ReactNode, collectionPath: string) {
+      if (!isChildCollection(collection) || active.has(collection)) return;
+      const iterator = Array.isArray(collection)
+        ? Array.prototype.values.call(collection)
+        : collection[Symbol.iterator]();
+      stack.push({ collection, iterator, path: collectionPath, index: 0 });
+      active.add(collection);
+    }
+
+    // A singleton and the same element in a one-item collection share a key path.
+    openCollection(React.isValidElement(value) ? [value] : value, path);
+    while (stack.length > 0 && remainingChildSteps > 0) {
+      const frame = stack[stack.length - 1];
+      remainingChildSteps -= 1;
+      const step = frame.iterator.next();
+      if (step.done) {
+        active.delete(frame.collection);
+        stack.pop();
+        continue;
+      }
+      const child = step.value;
+      const index = frame.index++;
+      if (React.isValidElement(child)) {
+        yield { element: child, path: childPath(frame.path, index, child.key) };
+      } else {
+        openCollection(child, childPath(frame.path, index, null));
+      }
+    }
+  }
+
+  function visit(element: React.ReactElement, depth: number, path: string): ComponentNode {
+    const id = `${path}/t${typeId(element.type)}`;
     const props = element.props as Record<string, unknown> & { children?: React.ReactNode };
     const children: ComponentNode[] = [];
-    if (depth < limit) {
-      React.Children.toArray(props.children).forEach((child, index) => {
-        if (React.isValidElement(child)) {
-          const key = String(child.key ?? index);
-          children.push(visit(child, depth + 1, `${id}/${key.length}:${key}`));
-        }
-      });
+    if (depth < limit && remainingChildSteps > 0) {
+      for (const child of declaredChildren(props.children, id)) {
+        children.push(visit(child.element, depth + 1, child.path));
+      }
     }
     const { children: _children, ...ownProps } = props;
     return { id, label: displayName(element.type), props: ownProps, children };
   }
-  return visit(root, 0, "root");
+  return visit(root, 0, childPath("root", 0, root.key));
 }
 
 export function formatProps(props: Record<string, unknown>): string {
@@ -60,7 +131,7 @@ export function formatProps(props: Record<string, unknown>): string {
   function formatProperty(object: object, key: string, depth: number): string {
     const property = Object.getOwnPropertyDescriptor(object, key);
     if (!property) return "null";
-    if (!Object.hasOwn(property, "value")) return quote("[Accessor]");
+    if (!Object.prototype.hasOwnProperty.call(property, "value")) return quote("[Accessor]");
     return formatValue(property.value, depth);
   }
 
@@ -99,7 +170,7 @@ export function formatProps(props: Record<string, unknown>): string {
       return `[${entries.join(",")}]`;
     }
     for (const key in value) {
-      if (!Object.hasOwn(value, key)) continue;
+      if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
       if (remainingEntries === 0) {
         entries.push(`${quote("…")}:${quote("[Truncated]")}`);
         break;

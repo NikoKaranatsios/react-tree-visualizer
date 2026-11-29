@@ -46,6 +46,34 @@ test('depth is normalized before traversing the tree', () => {
   assert.equal(inspectedDepth, 100);
 });
 
+test('deep child arrays do not count against the JSX depth limit', () => {
+  let nested: React.ReactNode = <span key="leaf"><strong /></span>;
+  for (let index = 0; index < 20_000; index += 1) nested = [nested];
+
+  const tree = createComponentTree(<section>{nested}</section>, 1);
+  assert.deepEqual(tree.children.map((child) => child.label), ['span']);
+  assert.deepEqual(tree.children[0].children, []);
+});
+
+test('child collections skip cycles and stop at the traversal limit', () => {
+  const shared = [<span key="shared" />];
+  const cyclic: React.ReactNode[] = [shared];
+  cyclic.push(cyclic, new Set(shared));
+  const tree = createComponentTree(React.createElement('section', { children: cyclic }));
+  assert.deepEqual(tree.children.map((child) => child.label), ['span', 'span']);
+  assert.notEqual(tree.children[0].id, tree.children[1].id);
+
+  const longIterable = {
+    *[Symbol.iterator]() {
+      yield <span />;
+      for (let index = 0; index < 100_000; index += 1) yield null;
+      yield <div />;
+    },
+  };
+  const bounded = createComponentTree(React.createElement('section', { children: longIterable }));
+  assert.deepEqual(bounded.children.map((child) => child.label), ['span']);
+});
+
 test('selection persists across state updates and keyboard-accessible buttons are used', () => {
   const view = TestRenderer.create(<TreeVisualizer component={<section><span title="child" /></section>} />);
   let buttons = view.root.findAllByType('button');
@@ -59,7 +87,10 @@ test('selection persists across state updates and keyboard-accessible buttons ar
 
 test('selection follows a keyed child when the declared children reorder', () => {
   function children(keys: string[]) {
-    return <section>{keys.map((key) => <span key={key} title={key} />)}</section>;
+    return <section>{[
+      keys.map((key) => <span key={key} title={key} />),
+      [<span key="a" title="different group" />],
+    ]}</section>;
   }
   const view = TestRenderer.create(<TreeVisualizer component={children(['a', 'b'])} />);
   act(() => view.root.findAllByType('button')[1].props.onClick());
@@ -68,6 +99,33 @@ test('selection follows a keyed child when the declared children reorder', () =>
   assert.equal(buttons[1].props['aria-pressed'], false);
   assert.equal(buttons[2].props['aria-pressed'], true);
   assert.equal(buttons[2].props.style.color, 'blue');
+  assert.equal(buttons[3].props['aria-pressed'], false);
+});
+
+test('selection does not transfer when a different element type reuses the key', () => {
+  const view = TestRenderer.create(<TreeVisualizer component={<section><span key="a" /></section>} />);
+  act(() => view.root.findAllByType('button')[1].props.onClick());
+  act(() => view.update(<TreeVisualizer component={<section><div key="a" /></section>} />));
+  assert.ok(view.root.findAllByType('button').every((button) => !button.props['aria-pressed']));
+});
+
+test('a descendant loses selection when its root or parent changes type', () => {
+  const First = function Parent({ children }: React.PropsWithChildren) { return <>{children}</>; };
+  const Second = function Parent({ children }: React.PropsWithChildren) { return <>{children}</>; };
+  const view = TestRenderer.create(
+    <TreeVisualizer component={<section><First key="a"><span /></First></section>} />
+  );
+  act(() => view.root.findAllByType('button')[2].props.onClick());
+  act(() => view.update(
+    <TreeVisualizer component={<section><Second key="a"><span /></Second></section>} />
+  ));
+  assert.ok(view.root.findAllByType('button').every((button) => !button.props['aria-pressed']));
+
+  act(() => view.root.findAllByType('button')[2].props.onClick());
+  act(() => view.update(
+    <TreeVisualizer component={<article><Second key="a"><span /></Second></article>} />
+  ));
+  assert.ok(view.root.findAllByType('button').every((button) => !button.props['aria-pressed']));
 });
 
 test('hidden props are neither formatted, rendered nor logged', (context) => {
@@ -121,4 +179,23 @@ test('prop formatting is bounded and skips accessors and toJSON methods', () => 
   assert.ok(formatProps({ list: Array(1000).fill('a'.repeat(100_000)) }).length <= 4096);
   assert.match(formatProps({ count: 10n ** 1000n }), /BigInt too large/);
   assert.equal(formatProps({ date: new Date(0) }), '{"date":"1970-01-01T00:00:00.000Z"}');
+});
+
+test('prop previews work without Object.hasOwn', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(Object, 'hasOwn');
+  assert.ok(descriptor);
+  const props = Object.create({ inherited: true });
+  Object.defineProperties(props, {
+    title: { enumerable: true, value: 'preview' },
+    getter: { enumerable: true, get() { throw new Error('Unexpected property access'); } },
+  });
+
+  let preview;
+  try {
+    Object.defineProperty(Object, 'hasOwn', { value: undefined });
+    preview = formatProps(props);
+  } finally {
+    Object.defineProperty(Object, 'hasOwn', descriptor);
+  }
+  assert.deepEqual(JSON.parse(preview), { title: 'preview', getter: '[Accessor]' });
 });
